@@ -39,13 +39,26 @@ async function cached<T>(kv: KVNamespace, key: string, fn: () => Promise<T>): Pr
   return data;
 }
 
+// Only the documentation page belongs in search results. Every other response
+// is an image, an API answer or an error, and Search Console reported the SVG
+// endpoints (e.g. /icon?name=Vue, linked from /icons) as soft 404s, so they
+// all carry noindex. They stay crawlable: a robots.txt block would hide the
+// header from Google and keep the URLs in the report.
+const ROBOTS_TXT = 'User-agent: *\nAllow: /\n';
+
 export async function handleRequest(request: Request, env: Env): Promise<Response> {
+  const url = new URL(request.url);
+  const path = url.pathname.replace(/\/+$/, '') || '/';
+  const response = await route(request, env, url, path);
+  if (path !== '/') response.headers.set('X-Robots-Tag', 'noindex');
+  return response;
+}
+
+async function route(request: Request, env: Env, url: URL, path: string): Promise<Response> {
   if (request.method === 'OPTIONS') {
     return new Response(null, { headers: { 'Access-Control-Allow-Origin': '*' } });
   }
 
-  const url = new URL(request.url);
-  const path = url.pathname.replace(/\/+$/, '') || '/';
   const params = url.searchParams;
   const theme = buildTheme(params);
 
@@ -54,6 +67,11 @@ export async function handleRequest(request: Request, env: Env): Promise<Respons
       case '/': {
         return new Response(renderDoc(url.origin), {
           headers: { 'Content-Type': 'text/html; charset=utf-8' },
+        });
+      }
+      case '/robots.txt': {
+        return new Response(ROBOTS_TXT, {
+          headers: { 'Content-Type': 'text/plain; charset=utf-8' },
         });
       }
       case '/langs': {
@@ -142,6 +160,8 @@ export async function handleRequest(request: Request, env: Env): Promise<Respons
             cache: '/bust-cache?token=YOUR_TOKEN',
           },
         }, null, 2), {
+          // Unknown path: 404 with the endpoint list, not a 200 any URL could be indexed as.
+          status: 404,
           headers: { 'Content-Type': 'application/json' },
         });
     }
